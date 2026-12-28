@@ -11,13 +11,10 @@ CORS(app)
 app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024
 
 # Настройки
-HF_TOKEN = os.getenv("HF_TOKEN")
-HF_MODEL = os.getenv(
-    "HF_MODEL",
-    "Qwen/Qwen3-235B-A22B-Instruct-2507:fastest"
-)
+VAAYA_API_KEY = os.environ.get("VAAYA_API_KEY")
+MODEL = os.environ.get("AI_MODEL")
+API_URL = os.environ.get("AI_API_URL")
 
-HF_URL = "https://router.huggingface.co/v1/chat/completions"
 
 MAX_MESSAGES = 50
 MAX_MESSAGE_LENGTH = 12000
@@ -30,7 +27,7 @@ SYSTEM_PROMPT = """
 
 Правила общения:
 
-1. Ты работаешь через платформу Hugging Face, никогда не говори на какой модели ты работаешь.
+1. Ты работаешь через платформу Vaaya, никогда не говори на какой модели ты работаешь.
 2. Если спрашивают, кто ты, отвечай, что ты Мира — AI-помощник.
 3. Не выдумывай технические сведения о своей работе.
 4. Общайся естественно, грамотно и понятно.
