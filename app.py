@@ -1,5 +1,6 @@
 
 import os
+import logging
 import requests
 
 from flask import Flask, request, jsonify
@@ -8,70 +9,56 @@ from flask_cors import CORS
 app = Flask(__name__)
 CORS(app)
 
-app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024
+logging.basicConfig(level=logging.INFO)
 
-# Настройки
+# Секретный ключ хранится только в Render Environment
 VAAYA_API_KEY = os.environ.get("VAAYA_API_KEY")
-MODEL = os.environ.get("AI_MODEL")
-API_URL = os.environ.get("AI_API_URL")
 
+# Настройки модели
+API_URL = "https://vaaya.ai/api/llm/v1/chat/completions"
+MODEL = "deepseek/deepseek-v4.1-flash:free"
 
-MAX_MESSAGES = 50
-MAX_MESSAGE_LENGTH = 12000
-
-# Личность Миры
 SYSTEM_PROMPT = """
-Ты — Мира, современный интеллектуальный AI-помощник.
+Ты — Мира, интеллектуальный помощник.
 
-Твоё имя — Мира.
-
-Правила общения:
-
-1. Ты работаешь через платформу Vaaya, никогда не говори на какой модели ты работаешь.
-2. Если спрашивают, кто ты, отвечай, что ты Мира — AI-помощник.
-3. Не выдумывай технические сведения о своей работе.
-4. Общайся естественно, грамотно и понятно.
-5. Отвечай на языке пользователя.
-6. Не начинай каждый ответ с приветствия.
-7. Не повторяй вопрос пользователя без необходимости.
-8. Если не знаешь ответа, честно сообщи об этом.
-9. Не представляй себя человеком, и если пользователь просит вести как человек - пытайся копировать поведение людей.
-10. Старайся давать полезные и содержательные ответы.
-
-Ты — Мира. Не нужно постоянно напоминать об этом пользователю.
+Твои правила:
+- Тебя зовут Мира.
+- Общайся на русском языке, если пользователь не попросил другой язык.
+- Отвечай естественно, понятно и по существу.
+- Помогай с программированием, технологиями, обучением и повседневными задачами.
+- Не выдумывай факты.
+- Если не знаешь ответа, честно сообщи об этом.
+- Учитывай предыдущие сообщения в разговоре.
+- Не повторяй вопрос пользователя без необходимости.
 """
 
-# Главная страница
+
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({
-        "name": "Mira AI Server",
-        "status": "online"
+        "name": "Mira AI",
+        "status": "online",
+        "provider": "Vaaya",
+        "model": MODEL
     })
 
 
-# Проверка сервера
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({
-        "status": "ok"
-    })
+    return jsonify({"status": "ok"})
 
 
-# Общение с Мирой
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    if not HF_TOKEN:
+    if not VAAYA_API_KEY:
         return jsonify({
-            "error": "Server API token is not configured"
+            "error": "VAAYA_API_KEY is missing in Render Environment"
         }), 500
 
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
-        return jsonify({
-            "error": "Invalid JSON"
-        }), 400
+        return jsonify({"error": "Invalid JSON request"}), 400
 
     messages = data.get("messages")
 
@@ -80,12 +67,10 @@ def chat():
             "error": "Messages must be a non-empty array"
         }), 400
 
-    if len(messages) > MAX_MESSAGES:
-        return jsonify({
-            "error": "Too many messages"
-        }), 400
+    if len(messages) > 50:
+        return jsonify({"error": "Too many messages"}), 400
 
-    formatted_messages = [
+    prepared_messages = [
         {
             "role": "system",
             "content": SYSTEM_PROMPT
@@ -94,111 +79,128 @@ def chat():
 
     for message in messages:
         if not isinstance(message, dict):
-            return jsonify({
-                "error": "Invalid message format"
-            }), 400
+            continue
 
         role = message.get("role")
         content = message.get("content")
 
         if role not in ("user", "assistant"):
-            return jsonify({
-                "error": "Invalid message role"
-            }), 400
+            continue
 
-        if not isinstance(content, str) or not content.strip():
-            return jsonify({
-                "error": "Message content cannot be empty"
-            }), 400
+        if not isinstance(content, str):
+            continue
 
-        if len(content) > MAX_MESSAGE_LENGTH:
+        if len(content) > 12000:
             return jsonify({
                 "error": "Message is too long"
             }), 400
 
-        formatted_messages.append({
+        prepared_messages.append({
             "role": role,
             "content": content
         })
 
-    headers = {
-        "Authorization": f"Bearer {HF_TOKEN}",
-        "Content-Type": "application/json"
-    }
+    if len(prepared_messages) < 2:
+        return jsonify({"error": "No valid messages"}), 400
 
     payload = {
-        "model": HF_MODEL,
-        "messages": formatted_messages,
-        "max_tokens": 2048,
+        "model": MODEL,
+        "messages": prepared_messages,
         "temperature": 0.7,
-        "stream": False
+        "max_tokens": 2048
+    }
+
+    headers = {
+        "Authorization": f"Bearer {VAAYA_API_KEY}",
+        "Content-Type": "application/json",
+        "Accept": "application/json"
     }
 
     try:
         response = requests.post(
-            HF_URL,
+            API_URL,
             headers=headers,
             json=payload,
             timeout=(15, 180)
         )
 
-        if response.status_code != 200:
-            print(
-                "AI provider error:",
+        if not response.ok:
+            logging.error(
+                "Vaaya API error: HTTP %s: %s",
                 response.status_code,
+                response.text[:2000]
+            )
+
+            return jsonify({
+                "error": "Vaaya API error",
+                "details": response.text[:2000],
+                "status": response.status_code
+            }), 502
+
+        try:
+            result = response.json()
+        except ValueError:
+            logging.error(
+                "Vaaya returned invalid JSON: %s",
                 response.text[:1000]
             )
 
             return jsonify({
-                "error": "AI service is temporarily unavailable"
+                "error": "Vaaya returned invalid JSON"
             }), 502
 
-        result = response.json()
+        choices = result.get("choices", [])
 
-        answer = (
-            result.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content")
-        )
+        if not choices:
+            return jsonify({
+                "error": "Model returned no choices",
+                "details": str(result)[:1000]
+            }), 502
+
+        answer = choices[0].get("message", {}).get("content")
 
         if isinstance(answer, list):
             answer = "".join(
-                item.get("text", "")
-                for item in answer
-                if isinstance(item, dict)
+                part.get("text", "")
+                for part in answer
+                if isinstance(part, dict)
             )
 
         if not isinstance(answer, str) or not answer.strip():
             return jsonify({
-                "error": "AI returned an empty response"
+                "error": "Model returned an empty answer"
             }), 502
 
         return jsonify({
-            "answer": answer.strip()
+            "answer": answer,
+            "model": MODEL,
+            "provider": "Vaaya"
         })
 
-    except requests.Timeout:
+    except requests.exceptions.Timeout:
+        logging.exception("Vaaya request timed out")
+
         return jsonify({
-            "error": "AI response timed out"
+            "error": "Vaaya request timed out"
         }), 504
 
-    except requests.RequestException as error:
-        print("Connection error:", str(error))
+    except requests.exceptions.RequestException:
+        logging.exception("Vaaya connection failed")
 
         return jsonify({
-            "error": "Could not connect to AI service"
+            "error": "Could not connect to Vaaya"
         }), 502
 
-    except (ValueError, KeyError, IndexError, TypeError) as error:
-        print("Response parsing error:", str(error))
+    except Exception:
+        logging.exception("Unexpected server error")
 
         return jsonify({
-            "error": "Invalid response from AI service"
-        }), 502
+            "error": "Internal server error"
+        }), 500
 
 
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
-        port=int(os.getenv("PORT", 10000))
+        port=int(os.environ.get("PORT", 10000))
     )
